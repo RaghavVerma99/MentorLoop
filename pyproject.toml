@@ -1,0 +1,68 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mentorloop"
+version = "0.1.0"
+description = "Reliability-first Telegram accountability assistant for a student cohort"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115.0",
+  "uvicorn>=0.30.0",
+  "pydantic>=2.8.0",
+  "pydantic-settings>=2.4.0",
+  "sqlalchemy[asyncio]>=2.0.32",
+  "asyncpg>=0.29.0",
+  "alembic>=1.13.2",
+  "redis>=5.0.8",
+  "httpx>=0.27.0",
+  "jinja2>=3.1.4",
+  "argon2-cffi>=23.1.0",
+  "python-multipart>=0.0.9",
+  "structlog>=24.4.0",
+  "prometheus-client>=0.20.0",
+  "opentelemetry-api>=1.27.0",
+  "opentelemetry-sdk>=1.27.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3.2",
+  "pytest-asyncio>=0.24.0",
+  "testcontainers[postgres,redis]>=4.8.0",
+  "ruff>=0.6.2",
+  "mypy>=1.11.1",
+  "types-redis>=4.6.0.20241004",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = [
+  "integration: tests requiring containers or external services",
+  "chaos: failpoint/crash tests",
+  "security: security regression tests",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_configs = true
+packages = ["app", "tests"]
+mypy_path = "."
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = ["testcontainers.*", "asyncpg.*"]
+ignore_missing_imports = true
