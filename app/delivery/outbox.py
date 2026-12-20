@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, time
 from enum import StrEnum
+
+from app.domain.quiet_hours import is_quiet_hours, next_quiet_end_utc
 
 
 class OutboxState(StrEnum):
@@ -12,17 +15,40 @@ class OutboxState(StrEnum):
     UNKNOWN = "unknown"
 
 
+class OutboxKind(StrEnum):
+    REPLY = "reply"
+    NUDGE = "nudge"
+    REMINDER = "reminder"
+    REMINDER_BUNDLE = "reminder_bundle"
+    REPORT_DELIVERY = "report_delivery"
+    BROADCAST = "broadcast"
+    CHANGE_NOTE = "change_note"
+    ESCALATION_ALERT = "escalation_alert"
+    ADMIN_ALERT = "admin_alert"
+    CONSENT_NOTICE = "consent_notice"
+    SYSTEM = "system"
+
+
 RETRY_ONCE_UNKNOWN_KINDS = {
-    "reply",
-    "nudge",
-    "reminder",
-    "reminder_bundle",
-    "consent_notice",
-    "admin_alert",
-    "escalation_alert",
-    "system",
+    OutboxKind.REPLY.value,
+    OutboxKind.NUDGE.value,
+    OutboxKind.REMINDER.value,
+    OutboxKind.REMINDER_BUNDLE.value,
+    OutboxKind.CONSENT_NOTICE.value,
+    OutboxKind.ADMIN_ALERT.value,
+    OutboxKind.ESCALATION_ALERT.value,
+    OutboxKind.SYSTEM.value,
 }
-HOLD_UNKNOWN_KINDS = {"broadcast", "change_note", "report_delivery"}
+HOLD_UNKNOWN_KINDS = {
+    OutboxKind.BROADCAST.value,
+    OutboxKind.CHANGE_NOTE.value,
+    OutboxKind.REPORT_DELIVERY.value,
+}
+QUIET_HOURS_KINDS = {
+    OutboxKind.NUDGE.value,
+    OutboxKind.REMINDER.value,
+    OutboxKind.REMINDER_BUNDLE.value,
+}
 
 
 @dataclass(frozen=True)
@@ -31,6 +57,13 @@ class DeliveryDecision:
     failed_reason: str | None = None
     retry_after_seconds: int | None = None
     last_error: str | None = None
+
+
+@dataclass(frozen=True)
+class QuietHoursDecision:
+    defer: bool
+    next_attempt_at_utc: datetime | None = None
+    reason: str | None = None
 
 
 def classify_telegram_outcome(
@@ -79,8 +112,36 @@ def next_state_for_unknown(*, kind: str, unknown_retried_at: object | None) -> O
         return OutboxState.PENDING
     if kind in HOLD_UNKNOWN_KINDS:
         return OutboxState.UNKNOWN
-    # Retry-once kinds that already retried become failed.
     if kind in RETRY_ONCE_UNKNOWN_KINDS:
         return OutboxState.FAILED
-    # Unknown kind defaults to hold for safety.
     return OutboxState.UNKNOWN
+
+
+def should_defer_for_quiet_hours(
+    *,
+    kind: OutboxKind | str,
+    now_utc: datetime,
+    timezone: str,
+    quiet_from: time,
+    quiet_to: time,
+    deadline_utc: datetime | None,
+) -> QuietHoursDecision:
+    """Decide whether a proactive message should be deferred for quiet hours.
+
+    Replies/consent/admin messages are never deferred. Deadline-linked reminders may
+    bypass deferral when waiting would cross the deadline.
+    """
+    kind_value = kind.value if isinstance(kind, OutboxKind) else kind
+    if kind_value not in QUIET_HOURS_KINDS:
+        return QuietHoursDecision(defer=False)
+
+    if not is_quiet_hours(now_utc, timezone, quiet_from, quiet_to):
+        return QuietHoursDecision(defer=False)
+
+    quiet_end = next_quiet_end_utc(now_utc, timezone, quiet_from, quiet_to)
+    if deadline_utc is not None:
+        deadline = deadline_utc if deadline_utc.tzinfo else deadline_utc.replace(tzinfo=UTC)
+        if deadline <= quiet_end:
+            return QuietHoursDecision(defer=False, reason="deadline_before_quiet_end")
+
+    return QuietHoursDecision(defer=True, next_attempt_at_utc=quiet_end, reason="quiet_hours")
